@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="SnakeWars-Project/SnakeWars-Project.vcxproj" Id="509902ad-2204-4950-a556-8f282e6288cc" />
+</Solution>
