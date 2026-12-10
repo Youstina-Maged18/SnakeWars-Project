@@ -4,10 +4,29 @@
 #include <GL/glut.h>
 #include "GameLogic.h"
 
+void SetActiveMap(int mapId);
+
 namespace {
     GameWorld gWorld;
     const int CELL_SIZE = 22;
     const int TICK_MS = 120;
+
+    // 1 = Classic Arena, 2 = Twin Walls, 3 = Four Pillars
+    int gSelectedMap = 1;
+
+    // 0 = صفحة اختيار مع مين (AI أو 2 Players)
+    // 1 = صفحة اختيار الخريطة (Map 1 / Map 2 / Map 3)
+    int gMenuStep = 0;
+    GameMode gPendingMode = GameMode::VsAI;
+
+    const char* GetMapName(int mapId) {
+        switch (mapId) {
+        case 1: return "Map 1: Classic Arena";
+        case 2: return "Map 2: Twin Walls";
+        case 3: return "Map 3: Four Pillars";
+        default: return "Map 1: Classic Arena";
+        }
+    }
 
     void DrawCell(int gx, int gy, float r, float g, float b) {
         float x0 = static_cast<float>(gx * CELL_SIZE);
@@ -22,6 +41,63 @@ namespace {
         glVertex2f(x1, y1);
         glVertex2f(x0 + 1.0f, y1);
         glEnd();
+    }
+
+    void DrawMapObstacles(int mapId) {
+        int w = gWorld.gridWidth;
+        int h = gWorld.gridHeight;
+
+        if (mapId == 1) {
+            // الخريطة الأولى: إطار خارجي كلاسيكي هادئ
+            for (int x = 0; x < w; ++x) {
+                DrawCell(x, 0, 0.25f, 0.30f, 0.35f);
+                DrawCell(x, h - 1, 0.25f, 0.30f, 0.35f);
+            }
+            for (int y = 0; y < h; ++y) {
+                DrawCell(0, y, 0.25f, 0.30f, 0.35f);
+                DrawCell(w - 1, y, 0.25f, 0.30f, 0.35f);
+            }
+        }
+        else if (mapId == 2) {
+            // الخريطة الثانية: جداران أفقيان في المنتصف مع فتحات للعب
+            int leftWallStart = w / 5;
+            int leftWallEnd = (w / 2) - 2;
+            int rightWallStart = (w / 2) + 3;
+            int rightWallEnd = w - (w / 5);
+
+            int topY = (h * 2) / 3;
+            int bottomY = h / 3;
+
+            for (int x = leftWallStart; x <= leftWallEnd; ++x) {
+                DrawCell(x, topY, 0.75f, 0.45f, 0.15f);
+            }
+            for (int x = rightWallStart; x <= rightWallEnd; ++x) {
+                DrawCell(x, bottomY, 0.75f, 0.45f, 0.15f);
+            }
+        }
+        else if (mapId == 3) {
+            // الخريطة الثالثة: 4 كتل موزعة في الأرباع
+            int blockW = 3;
+            int blockH = 3;
+
+            int xLeft = w / 4 - 1;
+            int xRight = (w * 3) / 4 - 1;
+            int yBottom = h / 4 - 1;
+            int yTop = (h * 3) / 4 - 1;
+
+            int startsX[2] = { xLeft, xRight };
+            int startsY[2] = { yBottom, yTop };
+
+            for (int bx = 0; bx < 2; ++bx) {
+                for (int by = 0; by < 2; ++by) {
+                    for (int dx = 0; dx < blockW; ++dx) {
+                        for (int dy = 0; dy < blockH; ++dy) {
+                            DrawCell(startsX[bx] + dx, startsY[by] + dy, 0.65f, 0.25f, 0.75f);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     void DrawYellowStar(int gx, int gy) {
@@ -66,14 +142,40 @@ namespace {
         float H = static_cast<float>(gWorld.gridHeight * CELL_SIZE);
 
         glColor3f(0.2f, 0.95f, 0.45f);
-        DrawBitmapText(W * 0.35f, H * 0.70f, "SNAKE WARS");
+        DrawBitmapText(W * 0.35f, H * 0.76f, "SNAKE WARS");
 
         glColor3f(0.85f, 0.85f, 0.85f);
-        DrawBitmapText(W * 0.28f, H * 0.60f, "First to 5 Rounds Wins");
+        DrawBitmapText(W * 0.28f, H * 0.67f, "First to 5 Rounds Wins");
 
-        glColor3f(1.0f, 1.0f, 1.0f);
-        DrawBitmapText(W * 0.24f, H * 0.48f, "Press [1] : Play vs AI");
-        DrawBitmapText(W * 0.24f, H * 0.40f, "Press [2] : 2 Players (Arrows vs WASD)");
+        if (gMenuStep == 0) {
+            // الصفحة الأولى: اختيار مع مين
+            glColor3f(1.0f, 0.85f, 0.2f);
+            DrawBitmapText(W * 0.22f, H * 0.54f, "Step 1: Choose Who to Play With");
+
+            glColor3f(1.0f, 1.0f, 1.0f);
+            DrawBitmapText(W * 0.24f, H * 0.43f, "Press [1] : Play vs AI");
+            DrawBitmapText(W * 0.24f, H * 0.35f, "Press [2] : 2 Players (Arrows vs WASD)");
+        }
+        else {
+            // الصفحة الثانية: اختيار الخريطة
+            char modeLine[120];
+            std::snprintf(modeLine, sizeof(modeLine), "Mode: %s",
+                (gPendingMode == GameMode::VsAI ? "Play vs AI" : "2 Players"));
+
+            glColor3f(0.4f, 0.85f, 1.0f);
+            DrawBitmapText(W * 0.28f, H * 0.56f, modeLine);
+
+            glColor3f(1.0f, 0.85f, 0.2f);
+            DrawBitmapText(W * 0.22f, H * 0.48f, "Step 2: Choose Map & Start");
+
+            glColor3f(1.0f, 1.0f, 1.0f);
+            DrawBitmapText(W * 0.22f, H * 0.39f, "Press [1] : Map 1 (Classic Arena)");
+            DrawBitmapText(W * 0.22f, H * 0.32f, "Press [2] : Map 2 (Twin Walls)");
+            DrawBitmapText(W * 0.22f, H * 0.25f, "Press [3] : Map 3 (Four Pillars)");
+
+            glColor3f(0.3f, 0.95f, 0.5f);
+            DrawBitmapText(W * 0.22f, H * 0.16f, "[B] Back to Mode Selection");
+        }
     }
 
     void DrawRoundSummary() {
@@ -156,6 +258,9 @@ namespace {
             return;
         }
 
+        // رسم شكل الخريطة المختارة (1 أو 2 أو 3)
+        DrawMapObstacles(gSelectedMap);
+
         // التفاحتان الحمراوان
         for (const auto& apple : gWorld.apples) {
             DrawCell(apple.x, apple.y, 0.95f, 0.2f, 0.2f);
@@ -176,10 +281,11 @@ namespace {
             DrawSnake(gWorld.p2, 0.25f, 0.7f, 1.0f, 0.1f, 0.4f, 0.8f);
         }
 
-        // شريط علوي يعرض النقاط والجولة الحالية
-        char hud[140];
-        std::snprintf(hud, sizeof(hud), "Round %d/%d  |  P1: %d (R:%d)  |  %s: %d (R:%d)",
+        // شريط علوي يعرض النقاط والجولة الحالية واسم الخريطة
+        char hud[180];
+        std::snprintf(hud, sizeof(hud), "Round %d/%d | %s | P1: %d (R:%d) | %s: %d (R:%d)",
             gWorld.currentRound, gWorld.targetRoundsToWin,
+            GetMapName(gSelectedMap),
             gWorld.p1.score, gWorld.p1.roundsWon,
             (gWorld.mode == GameMode::VsAI ? "AI" : "P2"),
             gWorld.p2.score, gWorld.p2.roundsWon);
@@ -201,16 +307,36 @@ namespace {
         (void)y;
 
         if (gWorld.state == GameState::Menu) {
-            if (key == '1') {
-                StartMatch(gWorld, GameMode::VsAI);
-                glutPostRedisplay();
+            if (gMenuStep == 0) {
+                if (key == '1') {
+                    gPendingMode = GameMode::VsAI;
+                    gMenuStep = 1;
+                    glutPostRedisplay();
+                }
+                else if (key == '2') {
+                    gPendingMode = GameMode::TwoPlayers;
+                    gMenuStep = 1;
+                    glutPostRedisplay();
+                }
+                else if (key == 27) {
+                    glutDestroyWindow(glutGetWindow());
+                }
             }
-            else if (key == '2') {
-                StartMatch(gWorld, GameMode::TwoPlayers);
-                glutPostRedisplay();
-            }
-            else if (key == 27) {
-                glutDestroyWindow(glutGetWindow());
+            else {
+                if (key == '1' || key == '2' || key == '3') {
+                    gSelectedMap = key - '0';
+                    SetActiveMap(gSelectedMap);
+                    StartMatch(gWorld, gPendingMode);
+                    glutPostRedisplay();
+                }
+                else if (key == 'b' || key == 'B' || key == 8) {
+                    gMenuStep = 0;
+                    glutPostRedisplay();
+                }
+                else if (key == 27) {
+                    gMenuStep = 0;
+                    glutPostRedisplay();
+                }
             }
             return;
         }
@@ -221,10 +347,12 @@ namespace {
                 glutPostRedisplay();
             }
             else if (key == 'r' || key == 'R') {
+                SetActiveMap(gSelectedMap);
                 RestartMatch(gWorld);
                 glutPostRedisplay();
             }
             else if (key == 'm' || key == 'M') {
+                gMenuStep = 0;
                 ReturnToMenu(gWorld);
                 glutPostRedisplay();
             }
@@ -233,10 +361,12 @@ namespace {
 
         if (gWorld.state == GameState::MatchOver) {
             if (key == 'r' || key == 'R') {
+                SetActiveMap(gSelectedMap);
                 RestartMatch(gWorld);
                 glutPostRedisplay();
             }
             else if (key == 'm' || key == 'M') {
+                gMenuStep = 0;
                 ReturnToMenu(gWorld);
                 glutPostRedisplay();
             }
@@ -249,8 +379,22 @@ namespace {
         case 'a': case 'A': QueueDirectionP2(gWorld, Direction::Left); break;
         case 'd': case 'D': QueueDirectionP2(gWorld, Direction::Right); break;
 
-        case 'r': case 'R': RestartMatch(gWorld); glutPostRedisplay(); break;
-        case 'm': case 'M': ReturnToMenu(gWorld); glutPostRedisplay(); break;
+        case 't': case 'T':
+            gSelectedMap = (gSelectedMap % 3) + 1;
+            SetActiveMap(gSelectedMap);
+            glutPostRedisplay();
+            break;
+
+        case 'r': case 'R':
+            SetActiveMap(gSelectedMap);
+            RestartMatch(gWorld);
+            glutPostRedisplay();
+            break;
+        case 'm': case 'M':
+            gMenuStep = 0;
+            ReturnToMenu(gWorld);
+            glutPostRedisplay();
+            break;
         case 27: glutDestroyWindow(glutGetWindow()); break;
         default: break;
         }
@@ -259,6 +403,7 @@ namespace {
     void SpecialKeyCallback(int key, int x, int y) {
         (void)x;
         (void)y;
+
         switch (key) {
         case GLUT_KEY_UP:    QueueDirectionP1(gWorld, Direction::Up); break;
         case GLUT_KEY_DOWN:  QueueDirectionP1(gWorld, Direction::Down); break;
@@ -285,6 +430,7 @@ int main(int argc, char** argv) {
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB);
 
     InitGame(gWorld);
+    SetActiveMap(gSelectedMap);
 
     glutInitWindowSize(gWorld.gridWidth * CELL_SIZE, gWorld.gridHeight * CELL_SIZE);
     glutCreateWindow("Snake Wars - 30x30");
