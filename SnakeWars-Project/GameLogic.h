@@ -9,3 +9,4 @@ void ReturnToMenu(GameWorld& world);
 void QueueDirectionP1(GameWorld& world, Direction dir);
 void QueueDirectionP2(GameWorld& world, Direction dir);
 void UpdateGame(GameWorld& world);
+void SetActiveMap(int mapId);

@@ -4,6 +4,62 @@
 #include <cmath>
 
 namespace {
+    // 1 = Classic Arena, 2 = Twin Walls, 3 = Four Pillars
+    int gActiveMap = 1;
+
+    bool IsMapObstacle(const GameWorld& world, int x, int y) {
+        int w = world.gridWidth;
+        int h = world.gridHeight;
+
+        // خارج الحدود يُعد خسارة
+        if (x < 0 || x >= w || y < 0 || y >= h) {
+            return true;
+        }
+
+        if (gActiveMap == 1) {
+            // الخريطة 1: الإطار الخارجي
+            return (x == 0 || x == w - 1 || y == 0 || y == h - 1);
+        }
+        else if (gActiveMap == 2) {
+            // الخريطة 2: جداران أفقيان في المنتصف
+            int leftWallStart = w / 5;
+            int leftWallEnd = (w / 2) - 2;
+            int rightWallStart = (w / 2) + 3;
+            int rightWallEnd = w - (w / 5);
+
+            int topY = (h * 2) / 3;
+            int bottomY = h / 3;
+
+            bool onTopWall = (y == topY && x >= leftWallStart && x <= leftWallEnd);
+            bool onBottomWall = (y == bottomY && x >= rightWallStart && x <= rightWallEnd);
+            return onTopWall || onBottomWall;
+        }
+        else if (gActiveMap == 3) {
+            // الخريطة 3: 4 كتل (3x3) في الأرباع
+            int blockW = 3;
+            int blockH = 3;
+
+            int xLeft = w / 4 - 1;
+            int xRight = (w * 3) / 4 - 1;
+            int yBottom = h / 4 - 1;
+            int yTop = (h * 3) / 4 - 1;
+
+            int startsX[2] = { xLeft, xRight };
+            int startsY[2] = { yBottom, yTop };
+
+            for (int bx = 0; bx < 2; ++bx) {
+                for (int by = 0; by < 2; ++by) {
+                    if (x >= startsX[bx] && x < startsX[bx] + blockW &&
+                        y >= startsY[by] && y < startsY[by] + blockH) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
     bool IsOpposite(Direction a, Direction b) {
         return (a == Direction::Up && b == Direction::Down) ||
             (a == Direction::Down && b == Direction::Up) ||
@@ -22,6 +78,8 @@ namespace {
     }
 
     bool IsOccupied(const GameWorld& world, int x, int y) {
+        if (IsMapObstacle(world, x, y)) return true;
+
         if (world.p1.alive) {
             for (const auto& s : world.p1.body) {
                 if (s.x == x && s.y == y) return true;
@@ -174,8 +232,7 @@ namespace {
             Vec2i st = StepVec(d);
             Vec2i nextPos{ head.x + st.x, head.y + st.y };
 
-            if (nextPos.x < 0 || nextPos.x >= world.gridWidth ||
-                nextPos.y < 0 || nextPos.y >= world.gridHeight) {
+            if (IsMapObstacle(world, nextPos.x, nextPos.y)) {
                 continue;
             }
 
@@ -220,9 +277,8 @@ namespace {
         Vec2i st = StepVec(s.dir);
         Vec2i newHead{ s.body.front().x + st.x, s.body.front().y + st.y };
 
-        // 1. اصطدام بالحيطة
-        if (newHead.x < 0 || newHead.x >= world.gridWidth ||
-            newHead.y < 0 || newHead.y >= world.gridHeight) {
+        // 1. اصطدام بالحيطة أو عوائق الخريطة -> خسارة
+        if (IsMapObstacle(world, newHead.x, newHead.y)) {
             s.alive = false;
             if (s.isAI) s.respawnCooldown = 8;
             return;
@@ -335,6 +391,12 @@ namespace {
     }
 }
 
+void SetActiveMap(int mapId) {
+    if (mapId >= 1 && mapId <= 3) {
+        gActiveMap = mapId;
+    }
+}
+
 void InitGame(GameWorld& world) {
     static bool seeded = false;
     if (!seeded) {
@@ -409,7 +471,6 @@ void UpdateGame(GameWorld& world) {
     Vec2i nextHead1 = world.p1.body.empty() ? Vec2i{ -1, -1 } : world.p1.body.front();
     Vec2i nextHead2 = world.p2.body.empty() ? Vec2i{ -1, -1 } : world.p2.body.front();
 
-    // تصادم الرأس بالرأس مباشرة أو تبادل مواقع الرأسين
     bool headOnCollision =
         (world.p1.alive && world.p2.alive) &&
         ((nextHead1 == nextHead2) || (nextHead1 == prevHead2 && nextHead2 == prevHead1));
