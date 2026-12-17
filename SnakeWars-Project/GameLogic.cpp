@@ -135,6 +135,29 @@ namespace {
             }
         }
     }
+    void UpdatePowerUp(GameWorld& world) {
+        if (world.powerUp.active) {
+            world.powerUp.ttlTicks--;
+
+            if (world.powerUp.ttlTicks <= 0) {
+                world.powerUp.active = false;
+                world.powerUp.pos = { -1, -1 };
+            }
+            return;
+        }
+
+        if ((std::rand() % 100) < 20) {
+            Vec2i cell = FindFreeCell(world);
+
+            if (cell.x != -1) {
+                world.powerUp.active = true;
+                world.powerUp.pos = cell;
+                world.powerUp.type =
+                    static_cast<PowerUpType>(std::rand() % 3);
+                world.powerUp.ttlTicks = 100;
+            }
+        }
+    }
 
     bool HitsAnySnake(const GameWorld& world, Vec2i cell) {
         if (world.p1.alive) {
@@ -211,12 +234,14 @@ namespace {
         }
         return bestTarget;
     }
+   
 
     void ComputeAIDirection(const GameWorld& world, Snake& ai) {
         if (!ai.alive || ai.body.empty()) return;
 
         Direction candidates[4] = {
-            Direction::Up, Direction::Down, Direction::Left, Direction::Right
+            Direction::Up, Direction::Down,
+            Direction::Left, Direction::Right
         };
 
         Vec2i head = ai.body.front();
@@ -232,17 +257,27 @@ namespace {
             Vec2i st = StepVec(d);
             Vec2i nextPos{ head.x + st.x, head.y + st.y };
 
-            if (IsMapObstacle(world, nextPos.x, nextPos.y)) {
+            if (IsMapObstacle(world, nextPos.x, nextPos.y))
                 continue;
-            }
 
-            if (HitsAnySnake(world, nextPos)) {
+            if (HitsAnySnake(world, nextPos))
                 continue;
-            }
 
             foundSafe = true;
-            int dist = std::abs(nextPos.x - target.x) + std::abs(nextPos.y - target.y);
-            int score = -dist * 10 + (d == ai.dir ? 2 : 0);
+
+            int dist = std::abs(nextPos.x - target.x)
+                + std::abs(nextPos.y - target.y);
+
+            int score;
+
+            if (ai.reverseControlsTicks > 0) {
+                // During reverse effect, AI moves away from its target
+                score = dist * 10 + (d == ai.dir ? 2 : 0);
+            }
+            else {
+                // Normal AI movement
+                score = -dist * 10 + (d == ai.dir ? 2 : 0);
+            }
 
             if (score > bestScore) {
                 bestScore = score;
@@ -254,6 +289,10 @@ namespace {
             ai.nextDir = bestDir;
         }
     }
+
+
+
+   
 
     void MoveSnake(GameWorld& world, Snake& s, const Snake& other) {
         if (!s.alive) {
@@ -277,37 +316,88 @@ namespace {
         Vec2i st = StepVec(s.dir);
         Vec2i newHead{ s.body.front().x + st.x, s.body.front().y + st.y };
 
-        // 1. اصطدام بالحيطة أو عوائق الخريطة -> خسارة
-        if (IsMapObstacle(world, newHead.x, newHead.y)) {
+        // Check collisions
+        bool collision = IsMapObstacle(world, newHead.x, newHead.y);
+
+        if (!collision) {
+            for (size_t i = 0; i < s.body.size(); ++i) {
+                if (s.body[i] == newHead) {
+                    if (i == s.body.size() - 1 && s.growPending == 0)
+                        continue;
+                    collision = true;
+                    break;
+                }
+            }
+        }
+
+        if (!collision && other.alive) {
+            for (const auto& seg : other.body) {
+                if (seg == newHead) {
+                    collision = true;
+                    break;
+                }
+            }
+        }
+
+        // Shield absorbs one collision and searches for a safe direction
+        if (collision) {
+            if (s.shieldActive) {
+                s.shieldActive = false;
+
+                Direction options[4] = {
+                    Direction::Up, Direction::Down,
+                    Direction::Left, Direction::Right
+                };
+
+                for (Direction d : options) {
+                    if (IsOpposite(d, s.dir)) continue;
+
+                    Vec2i step = StepVec(d);
+                    Vec2i pos{
+                        s.body.front().x + step.x,
+                        s.body.front().y + step.y
+                    };
+
+                    if (IsMapObstacle(world, pos.x, pos.y))
+                        continue;
+
+                    bool occupied = false;
+
+                    for (const auto& part : s.body) {
+                        if (part == pos) {
+                            occupied = true;
+                            break;
+                        }
+                    }
+
+                    if (occupied) continue;
+
+                    if (other.alive) {
+                        for (const auto& part : other.body) {
+                            if (part == pos) {
+                                occupied = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (occupied) continue;
+
+                    s.nextDir = d;
+                    return;
+                }
+
+                return;
+            }
+
             s.alive = false;
             if (s.isAI) s.respawnCooldown = 8;
             return;
         }
 
-        // 2. اصطدام بالنفس
-        for (size_t i = 0; i < s.body.size(); ++i) {
-            if (s.body[i] == newHead) {
-                if (i == s.body.size() - 1 && s.growPending == 0) continue;
-                s.alive = false;
-                if (s.isAI) s.respawnCooldown = 8;
-                return;
-            }
-        }
-
-        // 3. اصطدام بجسم الثعبان الآخر
-        if (other.alive) {
-            for (const auto& seg : other.body) {
-                if (seg == newHead) {
-                    s.alive = false;
-                    if (s.isAI) s.respawnCooldown = 8;
-                    return;
-                }
-            }
-        }
-
         s.body.insert(s.body.begin(), newHead);
 
-        // أكل أي تفاحة حمراء -> +1 سكور و +1 طول
+        // Red apple
         for (size_t i = 0; i < world.apples.size(); ++i) {
             if (world.apples[i] == newHead) {
                 s.score += 1;
@@ -319,13 +409,38 @@ namespace {
             }
         }
 
-        // أكل النجمة الصفراء -> +3 سكور و +3 طول
+        // Yellow star
         if (world.star.active && newHead == world.star.pos) {
             s.score += 3;
             s.growPending += 3;
             s.stats.starsEaten += 1;
             world.star.active = false;
             world.star.pos = { -1, -1 };
+        }
+
+        // Power-Up
+        if (world.powerUp.active && newHead == world.powerUp.pos) {
+            switch (world.powerUp.type) {
+            case PowerUpType::SpeedBoost:
+                s.speedBoostTicks = 42;
+                break;
+
+            case PowerUpType::Shield:
+                s.shieldActive = true;
+                break;
+
+            case PowerUpType::ReverseControls:
+                if (&s == &world.p1) {
+                    world.p2.reverseControlsTicks = 28;
+                }
+                else {
+                    world.p1.reverseControlsTicks = 28;
+                }
+                break;
+            }
+
+            world.powerUp.active = false;
+            world.powerUp.pos = { -1, -1 };
         }
 
         if (s.growPending > 0) {
@@ -341,6 +456,7 @@ namespace {
         }
     }
 
+
     void ResetRoundEntities(GameWorld& world) {
         world.p1.body = { { 22, 15 },{ 23, 15 },{ 24, 15 } };
         world.p1.dir = Direction::Left;
@@ -349,6 +465,9 @@ namespace {
         world.p1.growPending = 0;
         world.p1.isAI = false;
         world.p1.respawnCooldown = 0;
+        world.p1.speedBoostTicks = 0;
+        world.p1.shieldActive = false;
+        world.p1.reverseControlsTicks = 0;
         world.p1.stats = { 0, 0, 3 };
 
         world.p2.body = { { 7, 15 },{ 6, 15 },{ 5, 15 } };
@@ -358,11 +477,18 @@ namespace {
         world.p2.growPending = 0;
         world.p2.isAI = (world.mode == GameMode::VsAI);
         world.p2.respawnCooldown = 0;
+        world.p2.speedBoostTicks = 0;
+        world.p2.shieldActive = false;
+        world.p2.reverseControlsTicks = 0;
         world.p2.stats = { 0, 0, 3 };
 
         world.star.active = false;
         world.star.pos = { -1, -1 };
         world.star.ttlTicks = 0;
+
+        world.powerUp.active = false;
+        world.powerUp.pos = { -1, -1 };
+        world.powerUp.ttlTicks = 0;
 
         world.apples.clear();
         EnsureTwoApples(world);
@@ -439,24 +565,45 @@ void ReturnToMenu(GameWorld& world) {
     world.state = GameState::Menu;
 }
 
+Direction ReverseDirection(Direction dir) {
+    switch (dir) {
+    case Direction::Up:    return Direction::Down;
+    case Direction::Down:  return Direction::Up;
+    case Direction::Left:  return Direction::Right;
+    case Direction::Right: return Direction::Left;
+    }
+    return dir;
+}
+
 void QueueDirectionP1(GameWorld& world, Direction dir) {
-    if (world.state == GameState::Playing && !IsOpposite(dir, world.p1.dir)) {
+    if (world.state != GameState::Playing) return;
+
+    if (world.p1.reverseControlsTicks > 0) {
+        dir = ReverseDirection(dir);
+    }
+
+    if (!IsOpposite(dir, world.p1.dir)) {
         world.p1.nextDir = dir;
     }
 }
 
 void QueueDirectionP2(GameWorld& world, Direction dir) {
-    if (world.state == GameState::Playing &&
-        world.mode == GameMode::TwoPlayers &&
-        !IsOpposite(dir, world.p2.dir)) {
+    if (world.state != GameState::Playing ||
+        world.mode != GameMode::TwoPlayers) return;
+
+    if (world.p2.reverseControlsTicks > 0) {
+        dir = ReverseDirection(dir);
+    }
+
+    if (!IsOpposite(dir, world.p2.dir)) {
         world.p2.nextDir = dir;
     }
 }
-
 void UpdateGame(GameWorld& world) {
     if (world.state != GameState::Playing) return;
 
     UpdateStar(world);
+    UpdatePowerUp(world);
 
     if (world.mode == GameMode::VsAI && world.p2.alive) {
         ComputeAIDirection(world, world.p2);
@@ -468,12 +615,43 @@ void UpdateGame(GameWorld& world) {
     MoveSnake(world, world.p1, world.p2);
     MoveSnake(world, world.p2, world.p1);
 
+    // Speed Boost
+    if (world.p1.speedBoostTicks > 0) {
+        MoveSnake(world, world.p1, world.p2);
+    }
+
+    if (world.p2.speedBoostTicks > 0) {
+        MoveSnake(world, world.p2, world.p1);
+    }
+
+    if (world.p1.reverseControlsTicks > 0) {
+        world.p1.reverseControlsTicks--;
+    }
+
+    if (world.p2.reverseControlsTicks > 0) {
+        world.p2.reverseControlsTicks--;
+    }
+
+
+    if (world.p1.speedBoostTicks > 0) {
+        world.p1.speedBoostTicks--;
+    }
+
+    if (world.p2.speedBoostTicks > 0) {
+        world.p2.speedBoostTicks--;
+    }
+
     Vec2i nextHead1 = world.p1.body.empty() ? Vec2i{ -1, -1 } : world.p1.body.front();
     Vec2i nextHead2 = world.p2.body.empty() ? Vec2i{ -1, -1 } : world.p2.body.front();
 
     bool headOnCollision =
         (world.p1.alive && world.p2.alive) &&
         ((nextHead1 == nextHead2) || (nextHead1 == prevHead2 && nextHead2 == prevHead1));
+   
+
+
+
+    
 
     if (headOnCollision) {
         world.p1.alive = false;
@@ -486,7 +664,12 @@ void UpdateGame(GameWorld& world) {
         if (!world.p1.alive) {
             ConcludeRound(world, 2);
         }
+        else if (!world.p2.alive) {
+            ConcludeRound(world, 1);
+        }
     }
+        
+    
     else {
         if (!world.p1.alive && !world.p2.alive) {
             ConcludeRound(world, 0);
