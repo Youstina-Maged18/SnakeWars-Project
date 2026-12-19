@@ -1,3 +1,4 @@
+
 #pragma once
 #include <vector>
 
@@ -19,11 +20,7 @@ enum class GameMode {
     VsAI,
     TwoPlayers
 };
-enum class PowerUpType {
-    SpeedBoost,
-    Shield,
-    ReverseControls
-};
+
 struct Vec2i {
     int x = 0;
     int y = 0;
@@ -49,10 +46,9 @@ struct Snake {
     int score = 0;
     int roundsWon = 0;
     int respawnCooldown = 0;
-    int speedBoostTicks = 0;
-    bool shieldActive = false;
-    int reverseControlsTicks = 0;
     RoundStats stats;
+
+    std::vector<Direction> inputBuffer;
 };
 
 struct StarItem {
@@ -60,12 +56,7 @@ struct StarItem {
     Vec2i pos{ -1, -1 };
     int ttlTicks = 0;
 };
-struct PowerUpItem {
-    bool active = false;
-    Vec2i pos{ -1, -1 };
-    PowerUpType type = PowerUpType::SpeedBoost;
-    int ttlTicks = 0;
-};
+
 struct GameWorld {
     int gridWidth = 30;
     int gridHeight = 30;
@@ -79,8 +70,9 @@ struct GameWorld {
     std::vector<Vec2i> apples;
     StarItem star;
 
-    PowerUpItem powerUp;
-
     GameState state = GameState::Menu;
     GameMode mode = GameMode::VsAI;
+
+    bool isPaused = false;
+    int bestScore = 0;
 };
